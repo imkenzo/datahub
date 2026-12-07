@@ -53,8 +53,9 @@ pre-commit validation failures, rather than being rejected when it is submitted.
 
 ### Tableau and LookML can pick up the platform instance from the upstream connector ([#21903](https://github.com/datahub-project/datahub/pull/21903))
 
-The Snowflake source, and the SQL database sources configured with `host_port`
-(Postgres, MySQL, SQL Server, Oracle and the rest of that family), now record in DataHub which platform instance the server they connect to
+The Snowflake, Redshift, Glue, Unity Catalog and Kafka sources, and the SQL database
+sources configured with `host_port` (Postgres, MySQL, SQL Server, Oracle and the rest of
+that family), now record in DataHub which platform instance the server they connect to
 belongs to. When a Tableau or LookML recipe has no platform instance configured for an
 upstream connection to that server, it now uses that recipe's instance, so its lineage
 points at the tables the source ingested instead of at empty placeholder datasets.
@@ -67,9 +68,9 @@ points at the tables the source ingested instead of at empty placeholder dataset
 - To keep the old behavior, set `resolve_platform_instances_from_registry: false` in
   the Tableau or LookML recipe. To stop a database source from recording its
   instance, set `claim_platform_instance_connections: false` in its recipe.
-- To recognize a server after a host rename, Postgres, MySQL and Oracle also read the
-  server's own identifier. Without the grant it needs, the source records its instance
-  anyway and says so in the run report. The grants are listed in
+- To recognize a server after a host rename, Postgres, MySQL, Oracle and Redshift also
+  read the server's own identifier. Without the grant it needs, the source records its
+  instance anyway and says so in the run report. The grants are listed in
   [Automatic Platform Instance Resolution](../platform-instances.md#automatic-platform-instance-resolution).
 
 ### Ingestion sources record their run history ([#20668](https://github.com/datahub-project/datahub/pull/20668))
