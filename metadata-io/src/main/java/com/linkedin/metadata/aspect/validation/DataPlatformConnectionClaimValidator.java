@@ -1,10 +1,13 @@
 package com.linkedin.metadata.aspect.validation;
 
+import static com.linkedin.metadata.Constants.DATA_PLATFORM_CONNECTION_INFO_ASPECT_NAME;
+
 import com.datahub.context.OperationFingerprint;
 import com.linkedin.common.urn.Urn;
 import com.linkedin.dataplatformconnection.DataPlatformConnectionClaimOrigin;
 import com.linkedin.dataplatformconnection.DataPlatformConnectionClaimState;
 import com.linkedin.dataplatformconnection.DataPlatformConnectionInfo;
+import com.linkedin.entity.Aspect;
 import com.linkedin.metadata.aspect.RetrieverContext;
 import com.linkedin.metadata.aspect.batch.BatchItem;
 import com.linkedin.metadata.aspect.batch.ChangeMCP;
@@ -35,6 +38,9 @@ import lombok.extern.slf4j.Slf4j;
  *       the stored claim (a recipe whose platform instance changed). Two connectors of equal
  *       precedence that disagree are rejected, so the first claim keeps resolving and the losing
  *       run reports it.
+ *   <li>An alias ({@code aliasOf}) is a manual claim, stores no instance of its own, and names a
+ *       stored claim of the same platform that is not itself an alias. Its instance is read from
+ *       that claim, so a chain or a dangling pointer is refused when it is written.
  * </ul>
  */
 @Setter
@@ -58,11 +64,16 @@ public class DataPlatformConnectionClaimValidator extends AspectPayloadValidator
       OperationFingerprint operationContext,
       @Nonnull Collection<ChangeMCP> changeMCPs,
       @Nonnull RetrieverContext retrieverContext) {
-    return changeMCPs.stream().map(this::validateItem).filter(Objects::nonNull);
+    return changeMCPs.stream()
+        .map(item -> validateItem(item, operationContext, retrieverContext))
+        .filter(Objects::nonNull);
   }
 
   @Nullable
-  private AspectValidationException validateItem(@Nonnull ChangeMCP item) {
+  private AspectValidationException validateItem(
+      @Nonnull ChangeMCP item,
+      @Nonnull OperationFingerprint operationContext,
+      @Nonnull RetrieverContext retrieverContext) {
     DataPlatformConnectionInfo proposed = item.getAspect(DataPlatformConnectionInfo.class);
     if (proposed == null) {
       return null;
@@ -78,6 +89,13 @@ public class DataPlatformConnectionClaimValidator extends AspectPayloadValidator
           String.format(
               "Connection id %s does not match the claim's platform and namespace (expected %s)",
               actualId, expectedId));
+    }
+
+    if (proposed.hasAliasOf()) {
+      String aliasError = aliasError(item.getUrn(), proposed, operationContext, retrieverContext);
+      if (aliasError != null) {
+        return AspectValidationException.forItem(item, aliasError);
+      }
     }
 
     if (item.getPreviousRecordTemplate() == null) {
@@ -127,12 +145,53 @@ public class DataPlatformConnectionClaimValidator extends AspectPayloadValidator
         && proposed.getClaimedBy().containsAll(previous.getClaimedBy());
   }
 
+  @Nullable
+  private static String aliasError(
+      @Nonnull Urn urn,
+      @Nonnull DataPlatformConnectionInfo alias,
+      @Nonnull OperationFingerprint operationContext,
+      @Nonnull RetrieverContext retrieverContext) {
+    if (alias.getOrigin() != DataPlatformConnectionClaimOrigin.MANUAL) {
+      return "Only a manual claim can be an alias";
+    }
+    if (alias.hasInstance()) {
+      return "An alias takes its instance from the connection it names, so it stores none";
+    }
+    Urn target = alias.getAliasOf();
+    if (target.equals(urn)) {
+      return "A connection cannot be an alias of itself";
+    }
+    Aspect stored =
+        retrieverContext
+            .getAspectRetriever()
+            .getLatestAspectObject(
+                operationContext, target, DATA_PLATFORM_CONNECTION_INFO_ASPECT_NAME);
+    if (stored == null) {
+      return String.format("Alias target %s is not a claimed connection", target);
+    }
+    DataPlatformConnectionInfo targetInfo = new DataPlatformConnectionInfo(stored.data());
+    if (!targetInfo.getPlatform().equals(alias.getPlatform())) {
+      return String.format(
+          "Alias target %s is a %s connection, not %s",
+          target, targetInfo.getPlatform().getId(), alias.getPlatform().getId());
+    }
+    if (targetInfo.hasAliasOf()) {
+      return String.format(
+          "Alias target %s is itself an alias of %s; name that connection instead",
+          target, targetInfo.getAliasOf());
+    }
+    return null;
+  }
+
   private static boolean sameInstance(
       @Nonnull DataPlatformConnectionInfo a, @Nonnull DataPlatformConnectionInfo b) {
     return Objects.equals(a.getInstance(), b.getInstance());
   }
 
   private static String describeInstance(@Nonnull DataPlatformConnectionInfo info) {
+    if (info.hasAliasOf()) {
+      return "an alias of " + info.getAliasOf();
+    }
     Urn instance = info.getInstance();
     return instance == null ? "no instance" : instance.toString();
   }

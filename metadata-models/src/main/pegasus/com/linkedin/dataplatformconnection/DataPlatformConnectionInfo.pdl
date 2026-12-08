@@ -61,4 +61,16 @@ record DataPlatformConnectionInfo {
    * workspaces, so it only ever suggests a match for an operator to confirm.
    */
   fingerprints: array[string] = []
+
+  /**
+   * Set when this connection is another address of an already claimed server, e.g. a load
+   * balancer a consumer connects through. It names that server's connection, and the connection
+   * resolves to that claim's current instance and env, so it follows a renamed instance. An
+   * alias stores no instance of its own. Written by operators.
+   */
+  @Relationship = {
+    "name": "AliasOf",
+    "entityTypes": [ "dataPlatformConnection" ]
+  }
+  aliasOf: optional Urn
 }
