@@ -102,7 +102,21 @@ public class DataPlatformConnectionClaimValidator extends AspectPayloadValidator
       return null;
     }
     DataPlatformConnectionInfo previous = item.getPreviousAspect(DataPlatformConnectionInfo.class);
-    if (previous == null || sameInstance(previous, proposed)) {
+    if (previous == null) {
+      return null;
+    }
+    // An alias stores no instance, so a connector claiming its address with no instance
+    // would look unchanged while dropping the pointer. Only a manual claim replaces an alias.
+    if (previous.hasAliasOf()
+        && !Objects.equals(previous.getAliasOf(), proposed.getAliasOf())
+        && proposed.getOrigin() != DataPlatformConnectionClaimOrigin.MANUAL) {
+      return AspectValidationException.forItem(
+          item,
+          String.format(
+              "Connection %s is a manual alias of %s; only a manual claim can replace it",
+              proposed.getConnectionNamespace(), previous.getAliasOf()));
+    }
+    if (sameInstance(previous, proposed)) {
       return null;
     }
 
