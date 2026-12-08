@@ -774,6 +774,7 @@ class UnityCatalogSource(StatefulIngestionSourceBase, TestableSource):
                 resolve_ingested_ref=resolve_ingested_ref,
                 start_time=self.config.start_time,
                 end_time=self.config.end_time,
+                platform_instance=self.platform_instance_name,
             )
             yield from extractor.get_workunits()
 

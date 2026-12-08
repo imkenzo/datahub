@@ -1857,7 +1857,7 @@ class UnityCatalogApiProxy(UnityCatalogProxyProfilingMixin):
             return None
         return catalog, schema
 
-    def get_pipeline_events(self, pipeline_id: str) -> Iterable[Dict[str, Any]]:
+    def get_pipeline_events(self, pipeline_id: str) -> Iterable[Dict[str, object]]:
         # Uses the raw REST endpoint rather than pipelines.list_pipeline_events()
         # because the typed SDK model drops the `details` payload that carries the
         # data-quality expectation metrics. Events come back newest-first and are
@@ -1866,19 +1866,20 @@ class UnityCatalogApiProxy(UnityCatalogProxyProfilingMixin):
         # calls on continuous pipelines while never truncating with a fixed page cap.
         page_token: Optional[str] = None
         while True:
-            query: Dict[str, Any] = {"max_results": 250}
+            query: Dict[str, object] = {"max_results": 250}
             if page_token:
                 query["page_token"] = page_token
-            resp = cast(
-                Dict[str, Any],
-                self._workspace_client.api_client.do(
-                    "GET", f"/api/2.0/pipelines/{pipeline_id}/events", query=query
-                ),
+            resp = self._workspace_client.api_client.do(
+                "GET", f"/api/2.0/pipelines/{pipeline_id}/events", query=query
             )
-            yield from resp.get("events") or []
-            page_token = resp.get("next_page_token")
-            if not page_token:
+            assert isinstance(resp, dict)
+            events = resp.get("events") or []
+            assert isinstance(events, list)
+            yield from (event for event in events if isinstance(event, dict))
+            next_token = resp.get("next_page_token")
+            if not isinstance(next_token, str) or not next_token:
                 break
+            page_token = next_token
 
     def stream_sql_query_or_raise(
         self, query: str, params: Sequence[Any] = (), batch_size: int = 10000
