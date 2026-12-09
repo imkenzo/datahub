@@ -82,6 +82,23 @@ class TestInfoCommand:
         assert "Cached:          yes" in result.output
         assert "datapack-bootstrap-123" in result.output
 
+    def test_info_looks_up_record_for_current_server(self) -> None:
+        runner = CliRunner()
+        with (
+            patch("datahub.cli.datapack.loader.is_cached", return_value=False),
+            patch(
+                "datahub.cli.datapack.loader.current_load_server",
+                return_value="http://localhost:13080",
+            ),
+            patch(
+                "datahub.cli.datapack.loader.get_load_record", return_value=None
+            ) as mock_get,
+        ):
+            result = runner.invoke(datapack, ["info", "bootstrap"])
+        assert result.exit_code == 0
+        mock_get.assert_called_once_with("bootstrap", server="http://localhost:13080")
+        assert "Loaded:          no (on http://localhost:13080)" in result.output
+
     def test_info_shows_reference_time(self) -> None:
         runner = CliRunner()
         with (

@@ -30,6 +30,7 @@ from datahub.cli.config_utils import (
 from datahub.cli.datapack.models import DataPackInfo, LoadRecord, TrustTier
 from datahub.cli.datapack.time_shift import time_shift_file
 from datahub.configuration.env_vars import get_skip_config
+from datahub.configuration.gms_url import fixup_gms_url
 from datahub.ingestion.auth.env import build_auth_config_from_env
 from datahub.ingestion.auth.registry import AuthConfig, build_token_provider
 from datahub.ingestion.graph.config import DatahubClientConfig
@@ -480,11 +481,36 @@ def _generate_run_id(pack_name: str) -> str:
     return f"datapack-{pack_name}-{epoch_ms}"
 
 
-def _load_record_path(pack_name: str) -> pathlib.Path:
-    return pathlib.Path(LOADS_DIR) / f"{pack_name}.json"
+def _normalize_server(server: str) -> str:
+    return fixup_gms_url(server).rstrip("/")
 
 
-def save_load_record(pack: DataPackInfo, run_id: str) -> None:
+def _load_record_path(pack_name: str, server: Optional[str] = None) -> pathlib.Path:
+    """Where the load record lives: one per pack and server.
+
+    ``server=None`` is the pre-server-tracking location, ``<pack>.json``.
+    """
+    if server is None:
+        return pathlib.Path(LOADS_DIR) / f"{pack_name}.json"
+    return (
+        pathlib.Path(LOADS_DIR)
+        / pack_name
+        / f"{_cache_key(_normalize_server(server))[:16]}.json"
+    )
+
+
+def current_load_server() -> Optional[str]:
+    """The GMS URL `datapack load` would target now, or None if it cannot be resolved."""
+    try:
+        return _normalize_server(str(_resolve_datapack_client_config().server))
+    except Exception:
+        logger.debug("Could not resolve the DataHub server", exc_info=True)
+        return None
+
+
+def save_load_record(
+    pack: DataPackInfo, run_id: str, server: Optional[str] = None
+) -> None:
     """Save a record of the load for unload support."""
     record = LoadRecord(
         pack_name=pack.name,
@@ -492,17 +518,16 @@ def save_load_record(pack: DataPackInfo, run_id: str) -> None:
         loaded_at=datetime.now(timezone.utc).isoformat(),
         pack_url=pack.url,
         pack_sha256=pack.sha256,
+        server=_normalize_server(server) if server else None,
     )
-    path = _load_record_path(pack.name)
+    path = _load_record_path(pack.name, server)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
         json.dump(record.model_dump(), f, indent=2)
     logger.debug("Load record saved to %s", path)
 
 
-def get_load_record(pack_name: str) -> Optional[LoadRecord]:
-    """Get the load record for a previously loaded pack."""
-    path = _load_record_path(pack_name)
+def _read_load_record(path: pathlib.Path) -> Optional[LoadRecord]:
     if not path.exists():
         return None
     try:
@@ -510,14 +535,31 @@ def get_load_record(pack_name: str) -> Optional[LoadRecord]:
             data = json.load(f)
         return LoadRecord.model_validate(data)
     except Exception:
-        logger.debug("Failed to read load record for %s", pack_name, exc_info=True)
+        logger.debug("Failed to read load record %s", path, exc_info=True)
         return None
 
 
-def remove_load_record(pack_name: str) -> None:
+def get_load_record(
+    pack_name: str, server: Optional[str] = None
+) -> Optional[LoadRecord]:
+    """Get the load record for a pack loaded into ``server``.
+
+    Falls back to a record written before loads were tracked per server; its
+    ``server`` is None, since which server it was loaded into is unknown.
+    """
+    if server is not None:
+        record = _read_load_record(_load_record_path(pack_name, server))
+        if record is not None:
+            return record
+    return _read_load_record(_load_record_path(pack_name))
+
+
+def remove_load_record(pack_name: str, server: Optional[str] = None) -> None:
     """Remove the load record after a successful unload."""
-    path = _load_record_path(pack_name)
-    path.unlink(missing_ok=True)
+    if server is not None:
+        _load_record_path(pack_name, server).unlink(missing_ok=True)
+    # The pre-server-tracking record is the one get_load_record fell back to, if any.
+    _load_record_path(pack_name).unlink(missing_ok=True)
 
 
 def _is_mcp_compatible(
@@ -1046,7 +1088,7 @@ def load_pack_into_datahub(
         as_of=as_of,
     )
 
-    save_load_record(pack, run_id)
+    save_load_record(pack, run_id, server=str(client_config.server))
 
     click.echo(f"Data pack '{pack.name}' loaded successfully.")
     return run_id
@@ -1069,11 +1111,13 @@ def unload_pack(
     Raises:
         click.ClickException: If the pack has no load record.
     """
-    record = get_load_record(pack_name)
+    server = current_load_server()
+    record = get_load_record(pack_name, server=server)
     if record is None:
         raise click.ClickException(
-            f"No load record found for pack '{pack_name}'. Nothing to unload.\n"
-            "Only packs loaded via 'datahub datapack load' can be unloaded."
+            f"No load record found for pack '{pack_name}' on {server or 'the configured server'}. "
+            "Nothing to unload.\n"
+            "Only packs loaded via 'datahub datapack load' into this server can be unloaded."
         )
 
     click.echo(
@@ -1114,5 +1158,5 @@ def unload_pack(
             "and were soft-deleted."
         )
 
-    remove_load_record(pack_name)
+    remove_load_record(pack_name, server=server)
     click.echo(f"Data pack '{pack_name}' unloaded successfully.")

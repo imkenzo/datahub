@@ -111,7 +111,11 @@ def list_cmd(tag: Optional[str], output_format: str) -> None:
 @telemetry.with_telemetry()
 def info(name: str) -> None:
     """Show detailed information about a data pack."""
-    from datahub.cli.datapack.loader import get_load_record, is_cached
+    from datahub.cli.datapack.loader import (
+        current_load_server,
+        get_load_record,
+        is_cached,
+    )
     from datahub.cli.datapack.registry import get_pack
 
     pack = get_pack(name)
@@ -137,13 +141,15 @@ def info(name: str) -> None:
 
     click.echo(f"Cached:          {'yes' if is_cached(pack) else 'no'}")
 
-    record = get_load_record(name)
+    server = current_load_server()
+    record = get_load_record(name, server=server)
     if record:
+        into = f"into {record.server}" if record.server else "into an unrecorded server"
         click.echo(
-            f"Loaded:          yes (run_id={record.run_id}, at {record.loaded_at})"
+            f"Loaded:          yes {into} (run_id={record.run_id}, at {record.loaded_at})"
         )
     else:
-        click.echo("Loaded:          no")
+        click.echo(f"Loaded:          no{f' (on {server})' if server else ''}")
 
 
 @datapack.command()

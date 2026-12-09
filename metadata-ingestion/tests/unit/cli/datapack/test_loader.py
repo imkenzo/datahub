@@ -678,7 +678,9 @@ class TestLoadPackIntoDatahub:
             no_time_shift=False,
             as_of=None,
         )
-        mock_save.assert_called_once_with(pack, "generated-run")
+        mock_save.assert_called_once_with(
+            pack, "generated-run", server="http://localhost:8080"
+        )
         assert "loaded successfully" in capsys.readouterr().out
 
     @patch("datahub.cli.datapack.loader.build_auth_config_from_env", return_value=None)
@@ -833,6 +835,50 @@ class TestLoadRecord:
             remove_load_record("test-pack")
             record = get_load_record("test-pack")
         assert record is None
+
+    def test_records_are_kept_per_server(self, tmp_path: pathlib.Path) -> None:
+        pack = DataPackInfo(
+            name="test-pack",
+            description="Test",
+            url="https://example.com/data.json",
+        )
+        with patch("datahub.cli.datapack.loader.LOADS_DIR", str(tmp_path)):
+            save_load_record(pack, run_id="run-a", server="http://localhost:8080/")
+            save_load_record(pack, run_id="run-b", server="http://localhost:13080")
+
+            record_a = get_load_record("test-pack", server="http://localhost:8080")
+            record_b = get_load_record("test-pack", server="http://localhost:13080")
+            other = get_load_record("test-pack", server="http://localhost:18080")
+
+            remove_load_record("test-pack", server="http://localhost:13080")
+            removed_b = get_load_record("test-pack", server="http://localhost:13080")
+            kept_a = get_load_record("test-pack", server="http://localhost:8080")
+
+        assert record_a is not None and record_a.run_id == "run-a"
+        assert record_a.server == "http://localhost:8080"
+        assert record_b is not None and record_b.run_id == "run-b"
+        assert other is None
+        assert removed_b is None
+        assert kept_a is not None and kept_a.run_id == "run-a"
+
+    def test_legacy_record_without_server_is_still_found(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        pack = DataPackInfo(
+            name="test-pack",
+            description="Test",
+            url="https://example.com/data.json",
+        )
+        with patch("datahub.cli.datapack.loader.LOADS_DIR", str(tmp_path)):
+            save_load_record(pack, run_id="legacy-run")
+            record = get_load_record("test-pack", server="http://localhost:8080")
+            remove_load_record("test-pack", server="http://localhost:8080")
+            after_remove = get_load_record("test-pack", server="http://localhost:8080")
+
+        assert record is not None
+        assert record.run_id == "legacy-run"
+        assert record.server is None
+        assert after_remove is None
 
     def test_save_overwrites_previous(self, tmp_path: pathlib.Path) -> None:
         pack = DataPackInfo(

@@ -84,3 +84,7 @@ class LoadRecord(ConfigModel):
     pack_sha256: Optional[str] = Field(
         default=None, description="SHA256 of the data file that was loaded"
     )
+    server: Optional[str] = Field(
+        default=None,
+        description="GMS URL the pack was loaded into. None for records written before it was tracked.",
+    )
