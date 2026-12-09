@@ -880,6 +880,23 @@ class TestLoadRecord:
         assert record.server is None
         assert after_remove is None
 
+    def test_removing_server_record_keeps_legacy_record(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        pack = DataPackInfo(
+            name="test-pack",
+            description="Test",
+            url="https://example.com/data.json",
+        )
+        with patch("datahub.cli.datapack.loader.LOADS_DIR", str(tmp_path)):
+            save_load_record(pack, run_id="legacy-run")
+            save_load_record(pack, run_id="run-b", server="http://localhost:13080")
+            remove_load_record("test-pack", server="http://localhost:13080")
+            legacy = get_load_record("test-pack")
+
+        assert legacy is not None
+        assert legacy.run_id == "legacy-run"
+
     def test_save_overwrites_previous(self, tmp_path: pathlib.Path) -> None:
         pack = DataPackInfo(
             name="test-pack",

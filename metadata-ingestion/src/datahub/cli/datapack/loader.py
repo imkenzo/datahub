@@ -555,10 +555,16 @@ def get_load_record(
 
 
 def remove_load_record(pack_name: str, server: Optional[str] = None) -> None:
-    """Remove the load record after a successful unload."""
+    """Remove the record ``get_load_record(pack_name, server)`` returns, if any.
+
+    The pre-server-tracking record is removed only when it is the one that call
+    falls back to, so unloading from one server keeps another server's legacy record.
+    """
     if server is not None:
-        _load_record_path(pack_name, server).unlink(missing_ok=True)
-    # The pre-server-tracking record is the one get_load_record fell back to, if any.
+        path = _load_record_path(pack_name, server)
+        if _read_load_record(path) is not None:
+            path.unlink()
+            return
     _load_record_path(pack_name).unlink(missing_ok=True)
 
 
